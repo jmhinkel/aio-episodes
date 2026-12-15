@@ -208,6 +208,19 @@ h1 em{font-style:italic;color:var(--gold2)}
 .pbtn-main{width:38px;height:38px;background:var(--gold);border-color:var(--gold);color:#1a1710;font-size:15px}
 .pbtn-main:hover:not(:disabled){background:var(--gold2);border-color:var(--gold2);color:#1a1710}
 .speed-btn{width:auto;padding:0 9px;border-radius:100px;font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums}
+/* SHAREABLE LINKS */
+.link-btn{width:auto;padding:0 10px;border-radius:100px;font-size:11.5px;font-weight:600}
+.link-btn.copied{background:var(--green-bg);border-color:rgba(62,207,142,0.4);color:var(--green)}
+/* a row arrived at from a #ep- link, so it is findable among a thousand */
+.ep-card.linked{border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-glow)}
+@media(prefers-reduced-motion:no-preference){
+  .ep-card.linked{animation:linkPulse 2.4s ease-out}
+}
+@keyframes linkPulse{
+  0%,22%{background:var(--gold-bg)}
+  100%{background:var(--bg2)}
+}
+
 /* SLEEP TIMER — set at bedtime, often one-handed in a dark room, so the
    targets are large and the armed state is readable at a glance. */
 .sleep-wrap{position:relative;flex-shrink:0}
@@ -326,6 +339,7 @@ body.player-open .back-top{bottom:calc(var(--player-h,104px) + 28px)}
         <div class="sleep-note" id="pSleepNote"></div>
       </div>
       <button class="pbtn speed-btn" id="pSpeed" type="button" aria-label="Playback speed">1×</button>
+      <button class="pbtn link-btn" id="pLink" type="button" aria-label="Copy a link to this episode">Link</button>
       <div class="sleep-wrap">
         <button class="pbtn sleep-btn" id="pSleep" type="button"
                 aria-label="Sleep timer" aria-haspopup="true" aria-expanded="false">☾</button>
@@ -871,6 +885,46 @@ function jumpToSection(id){
   if(el) el.scrollIntoView({behavior:'smooth',block:'start'});
 }
 
+/* ---------- shareable episode links (#ep-679) ----------
+   Opening a link reveals and highlights the episode rather than playing it:
+   browsers block autoplay anyway, and arriving at a page that starts talking
+   is not what you want from a shared link. */
+function episodeLink(n){
+  return location.origin + location.pathname + '#ep-' + n;
+}
+function focusEpisode(n,smooth){
+  if(!EPISODES[n]) return false;
+  var sid=sectionIdFor(n);
+  if(sid) setOpen(sid,true);                 // renders the section if it is lazy
+  var card=document.getElementById('ep-'+n);
+  if(!card) return false;
+  if(card.classList.contains('hidden')){     // a filter is hiding it — clear it
+    var si=document.getElementById('searchIn');
+    si.value=''; searchQ='';
+    if(hidePlayed){ hidePlayed=false; document.getElementById('hidePlayedBtn').setAttribute('aria-pressed','false'); }
+    applyFilter();
+    if(sid) setOpen(sid,true);
+    card=document.getElementById('ep-'+n);
+    if(!card) return false;
+  }
+  // 'instant' overrides the page's scroll-behavior:smooth. On arrival you want
+  // to already be there, not watch a thousand episodes scroll past.
+  card.scrollIntoView({behavior:smooth?'smooth':'instant',block:'center'});
+  card.classList.remove('linked');
+  void card.offsetWidth;                     // restart the highlight animation
+  card.classList.add('linked');
+  setTimeout(function(){ card.classList.remove('linked'); },2600);
+  return true;
+}
+function episodeFromHash(){
+  var m=(location.hash||'').match(/^#ep-(\d+)$/);
+  return m?+m[1]:null;
+}
+window.addEventListener('hashchange',function(){
+  var n=episodeFromHash();
+  if(n!=null) focusEpisode(n,true);
+});
+
 /* ---------- player ---------- */
 var audio=new Audio();
 audio.preload='metadata';
@@ -886,6 +940,7 @@ var P={
   title:document.getElementById('pTitle'),
   sub:document.getElementById('pSub'),
   speed:document.getElementById('pSpeed'),
+  link:document.getElementById('pLink'),
   close:document.getElementById('pClose'),
   seek:document.getElementById('pSeek'),
   cur:document.getElementById('pCur'),
@@ -984,6 +1039,40 @@ function openSleepMenu(open){
   P.sleep.setAttribute('aria-expanded',open?'true':'false');
   if(open) P.sleepMenu.querySelector('button').focus();
 }
+/* Copy a link to whatever is playing. The address bar already holds it, but
+   most people will not think to look there. */
+var linkResetTimer=null;
+function flashLink(text,ok){
+  P.link.textContent=text;
+  P.link.classList.toggle('copied',!!ok);
+  clearTimeout(linkResetTimer);
+  linkResetTimer=setTimeout(function(){
+    P.link.textContent='Link'; P.link.classList.remove('copied');
+  },2200);
+}
+P.link.addEventListener('click',function(){
+  if(currentEp==null) return;
+  var url=episodeLink(currentEp);
+  var done=function(){ flashLink('Copied',true); };
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(url).then(done,function(){ fallbackCopy(url)?done():flashLink('Press ⌘C'); });
+  } else {
+    fallbackCopy(url)?done():flashLink('Press ⌘C');
+  }
+});
+/* Clipboard API needs a secure context and permission; this covers the rest. */
+function fallbackCopy(text){
+  try{
+    var ta=document.createElement('textarea');
+    ta.value=text; ta.setAttribute('readonly','');
+    ta.style.cssText='position:fixed;top:-1000px;opacity:0';
+    document.body.appendChild(ta); ta.select();
+    var ok=document.execCommand&&document.execCommand('copy');
+    document.body.removeChild(ta);
+    return !!ok;
+  }catch(e){ return false; }
+}
+
 P.sleep.addEventListener('click',function(e){ e.stopPropagation(); openSleepMenu(P.sleepMenu.hidden); });
 P.sleepMenu.addEventListener('click',function(e){
   var b=e.target.closest('[data-sleep]'); if(!b) return;
@@ -1056,6 +1145,9 @@ function playEp(n,fromStart){
   audio.src=url;
   audio.playbackRate=SPEEDS[speedIdx];
   audio.play().catch(function(){ syncPlayBtn(); syncCards(); });
+  // keep the address bar on the current episode; replaceState so that
+  // autoplaying through the archive does not fill the back button
+  try{ history.replaceState(null,'','#ep-'+n); }catch(e){}
   loadIndex();                 // the summary comes from the search index
   setPlayerSummary(n);
   syncPlayBtn(); syncCards(); updateNavButtons(); updateMediaSession();
@@ -1094,6 +1186,8 @@ function closePlayer(){
   if(sum){ sum.textContent=''; sum.hidden=true; }
   setSleep('off');
   openSleepMenu(false);
+  flashLink('Link',false); P.link.textContent='Link';
+  try{ history.replaceState(null,'',location.pathname); }catch(e){}
   syncCards();
 }
 
@@ -1326,6 +1420,29 @@ render();
 syncPlayBtn();
 updateResume();
 renderSleep();
+
+/* Arrived on a shared #ep- link. Deferred past layout, because the browser
+   does its own fragment handling after this script runs and scrolls back to
+   the top (#ep-679 did not exist when the document was parsed). A timeout
+   rather than requestAnimationFrame: rAF does not fire in a background tab,
+   which is exactly where a shared link often opens. */
+(function(){
+  var n=episodeFromHash();
+  if(n==null) return;
+  setTimeout(function(){ focusEpisode(n,false); },0);
+  // The browser retries its own fragment scroll after load and, finding no
+  // #ep-679 in the parsed document, lands back at the top. Re-assert, but
+  // only if the episode is genuinely off screen, so a reader who has already
+  // started scrolling is not yanked back.
+  window.addEventListener('load',function(){
+    setTimeout(function(){
+      var card=document.getElementById('ep-'+n);
+      if(!card){ focusEpisode(n,false); return; }
+      var r=card.getBoundingClientRect();
+      if(r.bottom<0||r.top>window.innerHeight) focusEpisode(n,false);
+    },0);
+  });
+})();
 </script>
 </body>
 </html>
