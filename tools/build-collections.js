@@ -28,6 +28,16 @@ const NAMED = {
 /* Placeholders in the wiki's cast lists, not characters. */
 const NOT_A_CHARACTER = /^(unknown|narrator|announcer|chorus|various)$/i;
 
+/* Episodes that belong to an arc even though the character is not in the cast
+   — the ones where they are the unseen hand. Deliberate additions, listed
+   here rather than hidden in the output. */
+const ALSO_IN = {
+  'Regis Blackgaard': [
+    73,   // A Bite of Applesauce — Applesauce is unleashed, his scheme in motion
+    76,   // Eugene's Dilemma — Richard Maxwell draws Eugene in, before The Nemesis
+  ],
+};
+
 const idx = JSON.parse(fs.readFileSync(guide.SEARCH_INDEX, 'utf8')).eps;
 const g = guide.read();
 
@@ -37,8 +47,15 @@ for (const [n, e] of Object.entries(idx)) {
   if (e.t) (byTheme[e.t] = byTheme[e.t] || []).push(+n);
 }
 
-const num = a => a.slice().sort((x, y) => x - y);
+const num = a => [...new Set(a)].sort((x, y) => x - y);
 const out = [];
+
+// fold in the stated extras before the size threshold is applied
+let added = 0;
+for (const [name, eps] of Object.entries(ALSO_IN)) {
+  if (!byChar[name]) { console.warn('ALSO_IN names a character with no episodes: ' + name); continue; }
+  eps.forEach(n => { if (byChar[name].indexOf(n) === -1) { byChar[name].push(n); added++; } });
+}
 
 Object.keys(byChar).filter(c => byChar[c].length >= MIN_CHAR)
   .sort((a, b) => a.localeCompare(b))
@@ -68,6 +85,7 @@ console.log('collections: ' + out.length +
   ' (' + counts.character + ' characters >=' + MIN_CHAR +
   ', ' + counts.theme + ' themes >=' + MIN_THEME +
   ', ' + counts.named + ' named arcs)');
+if (added) console.log('stated extras folded in: ' + added);
 console.log('inline size: ' + Math.round(line.length / 1024) + ' KB raw, ' +
   Math.round(zlib.gzipSync(Buffer.from(line), { level: 9 }).length / 1024) + ' KB gzipped');
 console.log('biggest: ' + out.slice().sort((a, b) => b.e.length - a.e.length).slice(0, 5)
