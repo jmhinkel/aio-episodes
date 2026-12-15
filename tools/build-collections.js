@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+/* Generate the COLLECTIONS block in index.html.
+ *
+ *   node tools/build-collections.js [--write]
+ *
+ * Collections are the "explore by" shelves: recurring characters, themes, and
+ * a few named story arcs. They are derived from search-index.json, but live
+ * inline in index.html rather than in it, because the picker has to work the
+ * moment the page loads and the search index is only fetched on demand.
+ *
+ * Nothing here is an editorial "best of". The cuts are stated thresholds:
+ * a character needs MIN_CHAR appearances, a theme needs MIN_THEME episodes.
+ */
+const fs = require('fs');
+const zlib = require('zlib');
+const guide = require('./lib/guide');
+
+const MIN_CHAR = 20;   // below this a character is a walk-on, not an arc
+const MIN_THEME = 5;
+const WRITE = process.argv.includes('--write');
+
+/* Named arcs that no single field captures: the cast lists only hold Novacom
+   bit-parts, so match the name across summary and cast instead. */
+const NAMED = {
+  'Novacom': /novacom/i,
+  'The Imagination Station': /imagination station/i,
+};
+/* Placeholders in the wiki's cast lists, not characters. */
+const NOT_A_CHARACTER = /^(unknown|narrator|announcer|chorus|various)$/i;
+
+const idx = JSON.parse(fs.readFileSync(guide.SEARCH_INDEX, 'utf8')).eps;
+const g = guide.read();
+
+const byChar = {}, byTheme = {};
+for (const [n, e] of Object.entries(idx)) {
+  (e.c || []).forEach(c => { if (!NOT_A_CHARACTER.test(c)) (byChar[c] = byChar[c] || []).push(+n); });
+  if (e.t) (byTheme[e.t] = byTheme[e.t] || []).push(+n);
+}
+
+const num = a => a.slice().sort((x, y) => x - y);
+const out = [];
+
+Object.keys(byChar).filter(c => byChar[c].length >= MIN_CHAR)
+  .sort((a, b) => a.localeCompare(b))
+  .forEach(c => out.push({ k: 'c', t: c, e: num(byChar[c]) }));
+
+Object.keys(byTheme).filter(t => byTheme[t].length >= MIN_THEME)
+  .sort((a, b) => a.localeCompare(b))
+  .forEach(t => out.push({ k: 't', t: t, e: num(byTheme[t]) }));
+
+Object.entries(NAMED).forEach(([label, re]) => {
+  const eps = Object.entries(idx)
+    .filter(([n, e]) => re.test((e.s || '') + ' ' + (e.c || []).join(' ')))
+    .map(([n]) => +n);
+  if (eps.length) out.push({ k: 's', t: label, e: num(eps) });
+});
+
+// every episode referenced must exist and be playable
+const bad = [];
+out.forEach(c => c.e.forEach(n => { if (!g.E[n] || !g.U[n]) bad.push(c.t + ' -> ' + n); }));
+if (bad.length) throw new Error('collection points at a missing episode: ' + bad.slice(0, 5).join(', '));
+
+const line = 'const COLLECTIONS=' + JSON.stringify(out) + ';';
+const counts = { character: 0, theme: 0, named: 0 };
+out.forEach(c => counts[c.k === 'c' ? 'character' : c.k === 't' ? 'theme' : 'named']++);
+
+console.log('collections: ' + out.length +
+  ' (' + counts.character + ' characters >=' + MIN_CHAR +
+  ', ' + counts.theme + ' themes >=' + MIN_THEME +
+  ', ' + counts.named + ' named arcs)');
+console.log('inline size: ' + Math.round(line.length / 1024) + ' KB raw, ' +
+  Math.round(zlib.gzipSync(Buffer.from(line), { level: 9 }).length / 1024) + ' KB gzipped');
+console.log('biggest: ' + out.slice().sort((a, b) => b.e.length - a.e.length).slice(0, 5)
+  .map(c => c.t + ' (' + c.e.length + ')').join(', '));
+
+if (!WRITE) { console.log('\ndry run — pass --write to update index.html'); process.exit(0); }
+
+const text = fs.readFileSync(guide.INDEX, 'utf8');
+const lines = text.split(/\r?\n/);
+const at = lines.findIndex(l => l.startsWith('const COLLECTIONS='));
+if (at > -1) lines[at] = line;
+else {
+  const anchor = lines.findIndex(l => l.startsWith('const YEAR_META = {'));
+  if (anchor < 0) throw new Error('could not find an anchor to insert COLLECTIONS');
+  lines.splice(anchor, 0, line);
+}
+fs.writeFileSync(guide.INDEX, lines.join('\n').replace(/\r?\n/g, '\r\n'), 'utf8');
+console.log('\nwrote COLLECTIONS into index.html');
