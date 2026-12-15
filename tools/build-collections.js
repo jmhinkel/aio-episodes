@@ -25,6 +25,20 @@ const NAMED = {
   'Novacom': /novacom/i,
   'The Imagination Station': /imagination station/i,
 };
+
+/* Official series published by Focus on the Family, taken from the episode
+   list on the Adventures in Odyssey app. These are curated by the people who
+   make the show, so they are used verbatim rather than derived — the app's
+   list includes episodes where the villain never appears on mic, and omits
+   cameos where he does. The matching character collection still holds every
+   appearance, so nothing is lost either way. */
+const CURATED = {
+  // app.adventuresinodyssey.com/contentGroup/a314W000000CMKZQA4
+  'The Blackgaard Chronicles': [
+    73, 76, 77, 78, 83, 84, 128, 155, 156, 159, 160, 203, 286, 287, 290, 291,
+    293, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 424, 425,
+  ],
+};
 /* Placeholders in the wiki's cast lists, not characters. */
 const NOT_A_CHARACTER = /^(unknown|narrator|announcer|chorus|various)$/i;
 
@@ -64,6 +78,12 @@ Object.keys(byChar).filter(c => byChar[c].length >= MIN_CHAR)
 Object.keys(byTheme).filter(t => byTheme[t].length >= MIN_THEME)
   .sort((a, b) => a.localeCompare(b))
   .forEach(t => out.push({ k: 't', t: t, e: num(byTheme[t]) }));
+
+Object.entries(CURATED).forEach(([label, eps]) => {
+  const missing = eps.filter(n => !g.E[n] || !g.U[n]);
+  if (missing.length) throw new Error(label + ' lists episodes the guide cannot play: ' + missing.join(', '));
+  out.push({ k: 's', t: label, e: num(eps) });
+});
 
 Object.entries(NAMED).forEach(([label, re]) => {
   const eps = Object.entries(idx)
