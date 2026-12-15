@@ -330,8 +330,8 @@ body.player-open .back-top{bottom:calc(var(--player-h,104px) + 28px)}
         <button class="pbtn sleep-btn" id="pSleep" type="button"
                 aria-label="Sleep timer" aria-haspopup="true" aria-expanded="false">☾</button>
         <div class="sleep-menu" id="pSleepMenu" role="menu" aria-label="Sleep timer" hidden>
-          <button type="button" role="menuitem" data-sleep="episode">After this episode</button>
-          <button type="button" role="menuitem" data-sleep="15">15 minutes</button>
+          <button type="button" role="menuitem" data-sleep="ep1">After this episode</button>
+          <button type="button" role="menuitem" data-sleep="ep2">After the next episode</button>
           <button type="button" role="menuitem" data-sleep="30">30 minutes</button>
           <button type="button" role="menuitem" data-sleep="45">45 minutes</button>
           <button type="button" role="menuitem" data-sleep="60">1 hour</button>
@@ -901,16 +901,19 @@ var P={
    episode" is the other half of it: autoplay would otherwise roll through the
    archive all night. */
 var SLEEP_FADE_MS=20000;
-var sleepMode=null;        // null | 'episode' | minutes
+var sleepMode=null;        // null | 'ep1' | 'ep2' | minutes
 var sleepUntil=0;          // epoch ms for a timed sleep
+var sleepEpsLeft=0;        // episode-ends still to allow, for the ep modes
 var sleepTick=null,sleepFade=null;
 
 function sleepArmed(){ return sleepMode!==null; }
+function sleepByEpisode(){ return sleepMode==='ep1'||sleepMode==='ep2'; }
 
 function setSleep(mode){
   clearSleepFade();
   if(sleepTick){ clearInterval(sleepTick); sleepTick=null; }
   sleepMode=(mode==='off')?null:mode;
+  sleepEpsLeft=sleepMode==='ep1'?1:(sleepMode==='ep2'?2:0);
   sleepUntil=(typeof sleepMode==='number')?Date.now()+sleepMode*60000:0;
   if(typeof sleepMode==='number') sleepTick=setInterval(tickSleep,1000);
   renderSleep();
@@ -957,9 +960,12 @@ function renderSleep(){
   if(!sleepArmed()){
     b.classList.remove('armed'); b.textContent='☾';
     b.setAttribute('aria-label','Sleep timer');
-  } else if(sleepMode==='episode'){
-    b.classList.add('armed'); b.textContent='End';
-    b.setAttribute('aria-label','Sleep timer: stops after this episode');
+  } else if(sleepByEpisode()){
+    b.classList.add('armed');
+    b.textContent=sleepEpsLeft>1?sleepEpsLeft+' eps':'End';
+    b.setAttribute('aria-label',sleepEpsLeft>1
+      ? 'Sleep timer: stops after '+sleepEpsLeft+' more episodes'
+      : 'Sleep timer: stops after this episode');
   } else {
     var mins=Math.max(0,Math.ceil((sleepUntil-Date.now())/60000));
     b.classList.add('armed'); b.textContent=mins+'m';
@@ -968,7 +974,7 @@ function renderSleep(){
   var items=P.sleepMenu.querySelectorAll('[data-sleep]');
   for(var i=0;i<items.length;i++){
     var v=items[i].getAttribute('data-sleep');
-    var on=(v==='off')?!sleepArmed():(v==='episode'?sleepMode==='episode':+v===sleepMode);
+    var on=(v==='off')?!sleepArmed():(/^ep\d$/.test(v)?sleepMode===v:+v===sleepMode);
     items[i].setAttribute('aria-checked',on?'true':'false');
   }
 }
@@ -982,7 +988,7 @@ P.sleep.addEventListener('click',function(e){ e.stopPropagation(); openSleepMenu
 P.sleepMenu.addEventListener('click',function(e){
   var b=e.target.closest('[data-sleep]'); if(!b) return;
   var v=b.getAttribute('data-sleep');
-  setSleep(v==='off'?'off':(v==='episode'?'episode':+v));
+  setSleep(v==='off'||/^ep\d$/.test(v)?v:+v);
   openSleepMenu(false); P.sleep.focus();
 });
 document.addEventListener('click',function(e){
@@ -1133,13 +1139,17 @@ audio.addEventListener('pause',function(){
 });
 audio.addEventListener('ended',function(){
   if(currentEp!=null){ markPlayed(currentEp,true); }
-  if(sleepMode==='episode'){            // stop here instead of rolling onward
-    sleepMode=null; renderSleep();
-    P.sleepNote.textContent='Stopped after this episode.';
-    P.bar.classList.add('sleeping');
-    setTimeout(function(){ P.bar.classList.remove('sleeping'); },8000);
-    syncPlayBtn(); syncCards();
-    return;
+  if(sleepByEpisode()){
+    sleepEpsLeft--;
+    if(sleepEpsLeft<=0){             // stop here instead of rolling onward
+      sleepMode=null; renderSleep();
+      P.sleepNote.textContent='Sleep timer stopped playback.';
+      P.bar.classList.add('sleeping');
+      setTimeout(function(){ P.bar.classList.remove('sleeping'); },8000);
+      syncPlayBtn(); syncCards();
+      return;
+    }
+    renderSleep();                   // one more to go, carry on
   }
   step(1);
 });
