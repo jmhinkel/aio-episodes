@@ -96,6 +96,9 @@ h1 em{font-style:italic;color:var(--gold2)}
 .resume-label{color:var(--text3);font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:600;flex-shrink:0}
 .resume-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .resume-at{color:var(--text3);font-size:12px;font-variant-numeric:tabular-nums;flex-shrink:0}
+.start-btn .resume-label{color:var(--gold2)}
+.saga-select{margin-left:0;min-width:200px;max-width:300px;flex:0 1 auto}
+.resume-btn[hidden],.resume-clear[hidden]{display:none}
 .resume-clear{background:none;border:none;color:var(--text3);font-family:var(--font-body);font-size:12px;cursor:pointer;padding:4px 2px;text-decoration:underline;text-underline-offset:2px}
 .resume-clear:hover{color:var(--red)}
 
@@ -310,14 +313,20 @@ body.player-open .back-top{bottom:calc(var(--player-h,104px) + 28px)}
   </div>
   <div class="search-count" id="searchCount" role="status" aria-live="polite"></div>
   <div class="search-hint" id="searchHint"></div>
-  <div class="resume-row" id="resumeRow" hidden>
-    <button class="resume-btn" id="resumeBtn" type="button">
+  <div class="resume-row" id="resumeRow">
+    <button class="resume-btn" id="resumeBtn" type="button" hidden>
       <span class="resume-tri" aria-hidden="true"></span>
       <span class="resume-label">Continue</span>
       <span class="resume-title" id="resumeTitle"></span>
       <span class="resume-at" id="resumeAt"></span>
     </button>
-    <button class="resume-clear" id="resetProgBtn" type="button">Reset progress</button>
+    <button class="resume-btn start-btn" id="randomBtn" type="button">
+      <span class="resume-tri" aria-hidden="true"></span>
+      <span class="resume-label">Surprise me</span>
+    </button>
+    <label class="sr-only" for="sagaSelect">Start a saga</label>
+    <select class="jump-select saga-select" id="sagaSelect"></select>
+    <button class="resume-clear" id="resetProgBtn" type="button" hidden>Reset progress</button>
   </div>
 </div>
 
@@ -1343,13 +1352,76 @@ function updateCount(shown){
 
 /* ---------- continue listening ---------- */
 function updateResume(){
-  var row=document.getElementById('resumeRow'),n=resumeCandidate();
-  if(n==null){ row.hidden=true; row.dataset.ep=''; return; }
-  row.hidden=false; row.dataset.ep=n;
+  var row=document.getElementById('resumeRow'),btn=document.getElementById('resumeBtn');
+  var n=resumeCandidate();
+  document.getElementById('resetProgBtn').hidden=!playedCount()&&n==null;
+  if(n==null){ btn.hidden=true; row.dataset.ep=''; return; }
+  btn.hidden=false; row.dataset.ep=n;
   document.getElementById('resumeTitle').textContent='#'+n+' '+EPISODES[n].t;
   var e=PROGRESS[n];
   document.getElementById('resumeAt').textContent=fmtTime(e.t)+(e.d?' / '+fmtTime(e.d):'');
 }
+
+/* ---------- ways in, for 1045 episodes ----------
+   No editorial "best of" here: both entry points fall out of the data. The
+   sagas are the multi-part arcs the series actually tells, and a random pick
+   avoids dropping you into part 6 of something. */
+var SAGAS=(function(){
+  var re=/^(.*?),\s*Part\s*(\d+)(?:\s*of\s*\d+)?\s*$/i,by={},k;
+  for(k in EPISODES){
+    var m=EPISODES[k].t.match(re);
+    if(!m) continue;
+    var key=m[1].trim().toLowerCase();
+    (by[key]=by[key]||{title:m[1].trim(),eps:[]}).eps.push({n:+k,part:+m[2]});
+  }
+  var out=[];
+  for(key in by){
+    var s=by[key];
+    if(s.eps.length<3) continue;                 // two-parters are not a saga
+    s.eps.sort(function(a,b){return a.part-b.part;});
+    if(!URLS[s.eps[0].n]) continue;
+    out.push({title:s.title,count:s.eps.length,first:s.eps[0].n,year:EPISODES[s.eps[0].n].y});
+  }
+  return out.sort(function(a,b){return a.first-b.first;});
+})();
+
+function partNumber(n){
+  var m=EPISODES[n]&&EPISODES[n].t.match(/,\s*Part\s*(\d+)/i);
+  return m?+m[1]:1;
+}
+/* Prefer something you have not heard, and never the middle of a serial. */
+function randomEpisode(){
+  var all=[],k;
+  for(k in EPISODES) if(URLS[k]) all.push(+k);
+  var pool=all.filter(function(n){ return partNumber(n)===1; });
+  if(!pool.length) pool=all;
+  var fresh=pool.filter(function(n){ return !isPlayed(n); });
+  if(fresh.length) pool=fresh;
+  return pool.length?pool[Math.floor(Math.random()*pool.length)]:null;
+}
+
+function buildSagaPicker(){
+  var sel=document.getElementById('sagaSelect');
+  var html='<option value="">Start a saga…</option>';
+  for(var i=0;i<SAGAS.length;i++){
+    var s=SAGAS[i];
+    html+='<option value="'+s.first+'">'+esc(s.title)+' · '+s.count+' parts · '+s.year+'</option>';
+  }
+  sel.innerHTML=html;
+}
+function startEpisode(n){
+  if(n==null||!EPISODES[n]) return;
+  var sid=sectionIdFor(n);
+  if(sid) setOpen(sid,true);
+  focusEpisode(n,false);
+  playEp(n);
+}
+document.getElementById('randomBtn').addEventListener('click',function(){ startEpisode(randomEpisode()); });
+document.getElementById('sagaSelect').addEventListener('change',function(e){
+  if(!e.target.value) return;
+  startEpisode(+e.target.value);
+  e.target.selectedIndex=0;
+});
 document.getElementById('resumeBtn').addEventListener('click',function(){
   var n=parseInt(document.getElementById('resumeRow').dataset.ep,10);
   if(!isNaN(n)){ var sid=sectionIdFor(n); if(sid) expandSection(sid); playEp(n); }
@@ -1418,6 +1490,7 @@ backBtn.addEventListener('click',function(){window.scrollTo({top:0,behavior:'smo
 renderHero();
 render();
 syncPlayBtn();
+buildSagaPicker();
 updateResume();
 renderSleep();
 
