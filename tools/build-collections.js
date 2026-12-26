@@ -19,15 +19,15 @@ const MIN_CHAR = 20;   // below this a character is a walk-on, not an arc
 const MIN_THEME = 5;
 const WRITE = process.argv.includes('--write');
 
-/* Named arcs that no single field captures: the cast lists only hold Novacom
-   bit-parts, so match the name across summary and cast instead. */
+/* Named arcs that no single field captures, so match the name across summary
+   and cast instead. Only safe where the name is always mentioned: this found
+   12 of the 28 Novacom episodes, which is why that list is in CURATED. */
 const NAMED = {
-  'Novacom': /novacom/i,
   'The Imagination Station': /imagination station/i,
 };
 
 /* Official series published by Focus on the Family, taken from the episode
-   list on the Adventures in Odyssey app. These are curated by the people who
+   list noted beside each one. These are curated by the people who
    make the show, so they are used verbatim rather than derived — the app's
    list includes episodes where the villain never appears on mic, and omits
    cameos where he does. The matching character collection still holds every
@@ -37,6 +37,29 @@ const CURATED = {
   'The Blackgaard Chronicles': [
     73, 76, 77, 78, 83, 84, 128, 155, 156, 159, 160, 203, 286, 287, 290, 291,
     293, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 424, 425,
+  ],
+  // The 28 episodes in Focus's "Novacom Saga" boxed set (ISBN 9781589975415),
+  // as listed at aiowiki.com, Category:Episodes in Novacom Saga (collection)
+  'The Novacom Saga': [
+    457, 458, 460, 462, 463, 468, 469, 473, 478, 481, 482, 483, 484, 485,
+    486, 487, 488, 489, 490, 491, 492, 493, 494, 495, 496, 497, 498, 499,
+    // not in the boxed set, added on request: these tie into the plot
+    471,        // Fifteen Minutes: Arthur Dent and the Novacom headquarters
+    474, 475,   // Shining Armor: Jason notices the radio interference
+  ],
+};
+/* Arcs put together for this guide: no published list exists, so these are
+   our own choices rather than Focus's. */
+const ASSEMBLED = {
+  // Maxwell's appearances that carry the story, from orderly to reformed,
+  // plus two he is not in (155 and 330) so that no part is skipped. Left out:
+  // 424 (replayed by the Imagination Station virus), 435 and 500 (clip shows)
+  // and 763 (only named as a suspect).
+  "Richard Maxwell's Story": [
+    72, 76, 77, 78, 83, 84,             // working for Blackgaard
+    155, 156, 159, 160,                 // Chicago, then asking forgiveness
+    328, 329, 330, 331, 332, 333, 334,  // helping to bring Blackgaard down
+    440,                                // I Slap Floor: Bernard's tall tale, on request
   ],
 };
 /* Placeholders in the wiki's cast lists, not characters. */
@@ -79,7 +102,7 @@ Object.keys(byTheme).filter(t => byTheme[t].length >= MIN_THEME)
   .sort((a, b) => a.localeCompare(b))
   .forEach(t => out.push({ k: 't', t: t, e: num(byTheme[t]) }));
 
-Object.entries(CURATED).forEach(([label, eps]) => {
+Object.entries({ ...CURATED, ...ASSEMBLED }).forEach(([label, eps]) => {
   const missing = eps.filter(n => !g.E[n] || !g.U[n]);
   if (missing.length) throw new Error(label + ' lists episodes the guide cannot play: ' + missing.join(', '));
   out.push({ k: 's', t: label, e: num(eps) });
