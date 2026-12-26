@@ -240,6 +240,8 @@ h1 em{font-style:italic;color:var(--gold2)}
 .sleep-menu button[aria-checked="true"]{color:var(--gold2)}
 .sleep-menu button[aria-checked="true"]::after{content:' ✓';color:var(--gold)}
 .sleep-menu .sleep-off{color:var(--text3);border-top:1px solid var(--border);border-radius:0 0 7px 7px;margin-top:3px;padding-top:10px}
+.sleep-hint{max-width:178px;margin:3px 0 0;padding:9px 12px 6px;border-top:1px solid var(--border);color:var(--text2);font-size:12px;line-height:1.4}
+.sleep-hint[hidden]{display:none}
 .sleep-note{font-size:11.5px;color:var(--gold);margin-top:3px;display:none}
 .player.sleeping .sleep-note{display:block}
 
@@ -297,7 +299,7 @@ body.player-open .back-top{bottom:calc(var(--player-h,104px) + 28px)}
 <section class="hero">
   <div class="hero-tag"><span class="dot"></span> Episodes 1–1045 · With Audio</div>
   <h1>Listen to <em>Adventures<br>in Odyssey</em></h1>
-  <p class="hero-sub">Click any episode to start playing — the player stays with you as you browse, and rolls straight into the next episode. All links point at official uploads from <a href="https://www.focusonthefamily.com" target="_blank" rel="noopener">Focus on the Family</a> and the Internet Archive. Browse by year or album.</p>
+  <p class="hero-sub">Click any episode to start playing — the player stays with you as you browse, and rolls straight into the next episode. Browse by year or album. This is an unofficial listening guide, not run by Focus on the Family. Most of the audio streams from copies on the Internet Archive; for the official home of the show, visit <a href="https://www.adventuresinodyssey.com" target="_blank" rel="noopener">adventuresinodyssey.com</a>.</p>
   <div class="hero-stats" id="heroStats"></div>
 </section>
 
@@ -367,6 +369,7 @@ body.player-open .back-top{bottom:calc(var(--player-h,104px) + 28px)}
           <button type="button" role="menuitem" data-sleep="45">45 minutes</button>
           <button type="button" role="menuitem" data-sleep="60">1 hour</button>
           <button type="button" role="menuitem" data-sleep="off" class="sleep-off">Off</button>
+          <p class="sleep-hint" id="pSleepHint" hidden>This device can’t fade the sound, so timed options stop suddenly. The episode options end with the story.</p>
         </div>
       </div>
       <button class="pbtn" id="pClose" type="button" aria-label="Close player">✕</button>
@@ -975,12 +978,19 @@ var P={
    Mostly used at bedtime, so it ends by fading out over FADE_MS rather than
    cutting to silence, which is jarring enough to wake a child. "After this
    episode" is the other half of it: autoplay would otherwise roll through the
-   archive all night. */
+   archive all night.
+
+   The countdown is checked from the audio's own timeupdate events as well as an
+   interval: phones slow or freeze page timers once the screen locks. The fade
+   is worked out from the time left, not stepped, so late checks cannot stretch
+   it. iPhones and iPads ignore volume set by a page, and archive.org sends no
+   CORS header so Web Audio would play silence; there the timer just stops. */
 var SLEEP_FADE_MS=20000;
+var SLEEP_LAST_CALL_MS=60000;   // no new episode this close to the end
 var sleepMode=null;        // null | 'ep1' | 'ep2' | minutes
 var sleepUntil=0;          // epoch ms for a timed sleep
 var sleepEpsLeft=0;        // episode-ends still to allow, for the ep modes
-var sleepTick=null,sleepFade=null;
+var sleepTick=null,sleepFading=false;
 
 function sleepArmed(){ return sleepMode!==null; }
 function sleepByEpisode(){ return sleepMode==='ep1'||sleepMode==='ep2'; }
@@ -998,25 +1008,27 @@ function setSleep(mode){
 function tickSleep(){
   if(typeof sleepMode!=='number'){ return; }
   var left=sleepUntil-Date.now();
-  if(left<=SLEEP_FADE_MS&&!sleepFade&&!audio.paused) startSleepFade();
   if(left<=0){ finishSleep(); return; }
+  if(left<=SLEEP_FADE_MS){ sleepFading=true; audio.volume=left/SLEEP_FADE_MS; }
   renderSleep();
 }
 
-/* Ramp the volume down, then stop. Volume is restored afterwards so the next
-   play is not silent. */
-function startSleepFade(){
-  var from=audio.volume,t0=Date.now();
-  sleepFade=setInterval(function(){
-    var k=Math.min(1,(Date.now()-t0)/SLEEP_FADE_MS);
-    audio.volume=Math.max(0,from*(1-k));
-    if(k>=1) clearSleepFade();
-  },200);
-}
+/* Full volume again, so the next play is not silent. */
 function clearSleepFade(){
-  if(sleepFade){ clearInterval(sleepFade); sleepFade=null; }
+  if(!sleepFading) return;
+  sleepFading=false;
   audio.volume=1;
 }
+
+/* Say so in the menu when the volume cannot be changed. iOS can report the new
+   value and then revert it on the next task, so look again after a moment. */
+(function(){
+  var probe=new Audio();
+  try{ probe.volume=0.5; }catch(e){}
+  setTimeout(function(){
+    if(probe.volume!==0.5) document.getElementById('pSleepHint').hidden=false;
+  },50);
+})();
 
 function finishSleep(){
   var wasEp=currentEp;
@@ -1238,6 +1250,7 @@ audio.addEventListener('loadedmetadata',function(){
   pendingSeek=0;
 });
 audio.addEventListener('timeupdate',function(){
+  tickSleep();
   P.cur.textContent=fmtTime(audio.currentTime);
   if(!seeking&&isFinite(audio.duration)&&audio.duration>0)
     P.seek.value=Math.round(audio.currentTime/audio.duration*1000);
@@ -1247,7 +1260,11 @@ audio.addEventListener('timeupdate',function(){
     noteProgress(currentEp,audio.currentTime,audio.duration);
   }
 });
-audio.addEventListener('play',function(){ syncPlayBtn(); syncCards(); });
+audio.addEventListener('play',function(){
+  // ran out while paused with the page frozen: do not cut off the next listen
+  if(typeof sleepMode==='number'&&Date.now()>=sleepUntil) setSleep('off');
+  syncPlayBtn(); syncCards();
+});
 audio.addEventListener('pause',function(){
   syncPlayBtn(); syncCards();
   if(currentEp!=null&&isFinite(audio.duration)) noteProgress(currentEp,audio.currentTime,audio.duration);
@@ -1265,6 +1282,9 @@ audio.addEventListener('ended',function(){
       return;
     }
     renderSleep();                   // one more to go, carry on
+  } else if(typeof sleepMode==='number'&&sleepUntil-Date.now()<=SLEEP_LAST_CALL_MS){
+    finishSleep();                   // nearly time: end here, not mid-story
+    return;
   }
   step(1);
 });
